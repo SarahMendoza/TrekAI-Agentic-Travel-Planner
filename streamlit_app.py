@@ -1,0 +1,93 @@
+import json
+
+import streamlit as st
+
+from application.main import graph
+from application.state import PlannerState
+
+
+def new_trip_state() -> PlannerState:
+    return {
+        "messages": [],
+        "user_preferences": {},
+        "approvals": {},
+        "user_feedback": "",
+        "status": "collecting_preferences",
+        "pending_research": [],
+    }
+
+
+st.set_page_config(page_title="TrekAI", page_icon="✈️")
+st.title("✈️ TrekAI")
+st.caption("Plan a trip through conversation.")
+
+if "planner_state" not in st.session_state:
+    st.session_state.planner_state = new_trip_state()
+
+if st.button("Start a new trip"):
+    st.session_state.planner_state = new_trip_state()
+
+state = st.session_state.planner_state
+
+# Display the conversation once.
+for message in state.get("messages", []):
+    if message["role"] not in {"user", "assistant"}:
+        continue
+
+    # Show the planner's JSON in the itinerary section below.
+    if (
+        message["role"] == "assistant"
+        and message["content"] == state.get("final_response")
+    ):
+        continue
+
+    with st.chat_message(message["role"]):
+        st.markdown(message["content"])
+
+st.caption(f"Status: {state.get('status', 'unknown').replace('_', ' ')}")
+
+if state.get("itinerary_markdown"):
+    st.subheader("Your itinerary")
+    st.markdown(state["itinerary_markdown"])
+elif state.get("final_response"):
+    st.subheader("Your itinerary")
+    try:
+        st.json(json.loads(state["final_response"]))
+    except json.JSONDecodeError:
+        st.write(state["final_response"])
+
+# This is the only chat input and the only place the graph runs.
+if prompt := st.chat_input("Where would you like to go?"):
+    input_state: PlannerState = {
+        **state,
+        "messages": state.get("messages", [])
+        + [{"role": "user", "content": prompt}],
+    }
+
+    with st.status("TrekAI is working...", expanded=True) as progress:
+        try:
+            result = None
+
+            for event in graph.stream(
+                input_state,
+                stream_mode=["updates", "values"],
+                version="v2",
+            ):
+                if event["type"] == "updates":
+                    for node_name in event["data"]:
+                        progress.write(f"Finished: {node_name}")
+                elif event["type"] == "values":
+                    result = event["data"]
+
+            if result is None:
+                raise RuntimeError("The graph returned no state.")
+
+            st.session_state.planner_state = result
+            progress.update(label="Done", state="complete")
+
+        except Exception as exc:
+            progress.update(label="Graph stopped with an error", state="error")
+            st.exception(exc)
+            st.stop()
+
+    st.rerun()

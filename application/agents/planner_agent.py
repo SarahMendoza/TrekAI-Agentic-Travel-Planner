@@ -9,7 +9,8 @@ from langchain_core.prompts import ChatPromptTemplate
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, Field
 
-from state import ActivityOption, FlightOption, HotelOption, PlannerState, UserPreferences
+from application.agents.flight_agent import format_date
+from application.state import ActivityOption, FlightOption, HotelOption, PlannerState, UserPreferences
 
 
 class Choice(BaseModel):
@@ -104,8 +105,8 @@ def build_itinerary(
     the group. Hotel nights run from outbound arrival to provisional return.
     Return flights are not selected or separately budgeted until supplied.
     """
-    start = date.fromisoformat(preferences["start_date"])
-    end = date.fromisoformat(preferences["end_date"])
+    start = date.fromisoformat(format_date(preferences["start_date"]))
+    end = date.fromisoformat(format_date(preferences["end_date"]))
     travelers = preferences["travelers"]
     if end < start:
         raise ValueError("Trip end date cannot precede its start.")

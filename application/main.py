@@ -3,13 +3,13 @@ from typing import Literal
 
 from langgraph.graph import END, START, StateGraph
 
-from agents.activities_agent import activities_agent
-from agents.chat_agent import chat_agent
-from agents.flight_agent import flight_agent
-from agents.hotel_agent import hotel_agent
-from agents.planner_agent import planner_agent
-from agents.routing_agent import routing_agent
-from state import ALL_TARGETS, PlannerState
+from application.agents.activities_agent import activities_agent
+from application.agents.chat_agent import chat_agent
+from application.agents.flight_agent import flight_agent
+from application.agents.hotel_agent import hotel_agent
+from application.agents.planner_agent import planner_agent
+from application.agents.routing_agent import routing_agent
+from application.state import ALL_TARGETS, PlannerState
 
 # preserved code from Zion's main.py
 # from agents.chat_agent import collect_trip_preferences
@@ -66,19 +66,20 @@ builder.add_edge("planner_agent", END)
 
 graph = builder.compile()
 
-initial_state: PlannerState = {
-    "messages": [
-        {"role": "user", "content": "I want assistance planning a trip for vacation."}
-    ],
-    "user_preferences": {},
-    "approvals": {},
-    "user_feedback": "",
-    "status": "collecting_preferences",
-    "pending_research": [],
-}
+if __name__ == "__main__":
+    initial_state: PlannerState = {
+        "messages": [
+            {"role": "user", "content": "I want assistance planning a trip for vacation."}
+        ],
+        "user_preferences": {},
+        "approvals": {},
+        "user_feedback": "",
+        "status": "collecting_preferences",
+        "pending_research": [],
+    }
 
-result = graph.invoke(initial_state)
-print(result["messages"][-1]["content"])
+    result = graph.invoke(initial_state)
+    print(result["messages"][-1]["content"])
 
 
 # if __name__ == "__main__":

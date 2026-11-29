@@ -8,9 +8,11 @@ from langchain_core.messages import ToolMessage
 from langgraph.types import Command
 from langchain_openai import ChatOpenAI
 import serpapi
-from state import PlannerState, HotelOption, UserPreferences
+from application.agents.flight_agent import format_date
+from application.state import PlannerState, HotelOption, UserPreferences
 import random
 from pydantic import BaseModel, Field
+from datetime import datetime
 
 
 
@@ -43,9 +45,13 @@ def research_new_hotels(runtime: ToolRuntime[None, HotelState]) -> Command:
 
     preferences = runtime.state["user_preferences"]
     destination = preferences["destination_city"]
-    check_in_date = preferences["start_date"]
-    check_out_date = preferences["end_date"]
-    nights = (date.fromisoformat(check_out_date) - date.fromisoformat(check_in_date)).days
+    check_in_date = format_date(preferences["start_date"])
+    check_out_date = format_date(preferences["end_date"])
+    print("check-in date:", check_in_date)
+    print("check-out date:", check_out_date)
+    nights = (
+    date.fromisoformat(check_out_date)
+    - date.fromisoformat(check_in_date)).days    
     if nights <= 0:
         raise ValueError("Hotel check-out date must be after check-in date.")
 

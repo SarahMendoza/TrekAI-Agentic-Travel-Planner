@@ -8,7 +8,7 @@ from langchain_openai import ChatOpenAI
 from langgraph.types import Command
 import serpapi
 from dotenv import load_dotenv
-from state import ActivityOption, PlannerState
+from application.state import ActivityOption, PlannerState
 
 load_dotenv()  # Load environment variables from .env file
 SERPAPI_API_KEY = os.getenv("SERPAPI_API_KEY")

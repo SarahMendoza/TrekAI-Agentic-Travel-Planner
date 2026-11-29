@@ -1,11 +1,11 @@
 
 
-from agents.hotel_agent import hotel_agent
+from application.agents.hotel_agent import hotel_agent
 
-from state import ApprovalState, PlannerState
+from application.state import ApprovalState, PlannerState
 
 
-from state import PlannerState, SearchTarget
+from application.state import PlannerState, SearchTarget
 
 ALL_TARGETS: tuple[SearchTarget, ...] = (
     "flight", "hotel", "activities"
