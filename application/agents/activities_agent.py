@@ -22,7 +22,7 @@ chat = ChatOpenAI(model="gpt-4o", temperature=0.7)
 @tool
 def search_activities(destination: str, runtime: ToolRuntime) -> Command:
     """Search for priced attractions in a destination city."""
-    client = serpapi.Client(api_key=api_key)
+    client = serpapi.Client(api_key=SERPAPI_API_KEY)
     results = client.search({
         "engine": "google",
         "q": f"Top sights in {destination}",

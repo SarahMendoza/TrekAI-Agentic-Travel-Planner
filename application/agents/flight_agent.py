@@ -17,7 +17,7 @@ from urllib.request import Request, urlopen
 
 from langchain.agents import AgentState, create_agent
 from langchain.tools import ToolRuntime, tool
-from langchain_core.messages import ToolMessage
+from langchain_core.messages import HumanMessage, ToolMessage
 from langchain_openai import ChatOpenAI
 from langgraph.types import Command
 from pydantic import BaseModel, Field
@@ -99,12 +99,14 @@ def convert_preferences_to_flight_params(
             "destination_city": user_preferences["destination_city"],
         })
     })
+    airportCode = airports.model_dump()
+    print("Airport Codes:", airportCode)
     print("Start date:", start_date)
     print("End date:", end_date)
 
     return FlightParams(
-        departure_city=airports["origin_city"],
-        destination=airports["destination_city"],
+        departure_city=airportCode["departure_city"],
+        destination=airportCode["destination"],
         start_date=start_date,
         end_date=end_date,
         num_travelers=user_preferences["travelers"],
@@ -283,13 +285,15 @@ def search_return_flights(
 
 tools = [search_flights, search_return_flights]
 search_prompt = """
-You search for flights using the search flights tool. You must use the tools to find flight options.
+You search for flights using the search flights tool. You will then use search return flights tool. You must use the tools to find flight options. 
 
 When flight search parameters are provided:
 1. Call search_flights before answering.
 2. Pass the supplied airport codes, dates, and traveler count unchanged.
 3. Wait for the tool result before comparing flights.
 4. If the tool returns no options, report that.
+5. Then call search_return_flights for the selected outbound flight, passing the same parameters and the index of the chosen outbound option.
+
 
 Do not invent flights, prices, or availability.
 Do not book anything.
@@ -308,11 +312,11 @@ def flight_agent(state: PlannerState) -> dict:
 
     task = state.get("flight_task", {})
     instructions = task.get("instructions", "Research flight options.")
-
     result = search_flight_agent.invoke({
         "user_preferences": preferences,
         "flights": [],
         "return_flights": [],
+        "selected_outbound_index": 0,
         "messages": [{
             "role": "user",
             "content": (
@@ -322,8 +326,9 @@ def flight_agent(state: PlannerState) -> dict:
             ),
         }],
     })
-
-    return {"flights": result.get("flights", [])}
+    print("flight options:", result.get("flights", []))
+    print("return flight options:", result.get("return_flights", []))
+    return {"flights": result.get("flights", []), "return_flights": result.get("return_flights", [])}
 
 
     
