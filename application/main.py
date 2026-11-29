@@ -8,8 +8,8 @@ from agents.chat_agent import chat_agent
 from agents.flight_agent import flight_agent
 from agents.hotel_agent import hotel_agent
 from agents.planner_agent import planner_agent
-from application.agents.routing_agent import routing_agent
-from application.state import ALL_TARGETS, PlannerState
+from agents.routing_agent import routing_agent
+from state import ALL_TARGETS, PlannerState
 
 # preserved code from Zion's main.py
 # from agents.chat_agent import collect_trip_preferences
@@ -24,6 +24,8 @@ from application.state import ALL_TARGETS, PlannerState
 # chat_agent = collect_trip_preferences()
 
 def after_chat_condition(state: PlannerState) -> str:
+    print("Inside After_Chat_Condition Graph Function")
+    print("Current status is: ", state.get("status"))
     if state.get("status") == "preferences_collected":
         return "routing_agent"
     return END
@@ -66,7 +68,7 @@ graph = builder.compile()
 
 initial_state: PlannerState = {
     "messages": [
-        {"role": "user", "content": "I want to plan a trip to Japan."}
+        {"role": "user", "content": "I want assistance planning a trip for vacation."}
     ],
     "user_preferences": {},
     "approvals": {},
