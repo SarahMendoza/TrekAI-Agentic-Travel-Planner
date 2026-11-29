@@ -6,7 +6,6 @@ from langchain.tools import ToolRuntime, tool
 from langchain_core.messages import HumanMessage, ToolMessage
 from langchain_openai import ChatOpenAI
 from langgraph.types import Command
-from openai import api_key
 import serpapi
 from dotenv import load_dotenv
 from state import ActivityOption, PlannerState

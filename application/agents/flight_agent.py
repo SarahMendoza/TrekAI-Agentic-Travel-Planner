@@ -105,8 +105,8 @@ def convert_preferences_to_flight_params(
     print("End date:", end_date)
 
     return FlightParams(
-        departure_city=airportCode["departure_city"],
-        destination=airportCode["destination"],
+        departure_city=airports.departure_city,
+        destination=airports.destination,
         start_date=start_date,
         end_date=end_date,
         num_travelers=user_preferences["travelers"],
@@ -331,5 +331,5 @@ def flight_agent(state: PlannerState) -> dict:
     return {"flights": result.get("flights", []), "return_flights": result.get("return_flights", [])}
 
 
-    
+
 
