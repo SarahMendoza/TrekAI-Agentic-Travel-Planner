@@ -9,7 +9,7 @@ from langchain_core.prompts import ChatPromptTemplate
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, Field
 
-from state import ActivityOption, FlightOption, HotelOption, UserPreferences
+from state import ActivityOption, FlightOption, HotelOption, PlannerState, UserPreferences
 
 
 class Choice(BaseModel):
@@ -92,7 +92,7 @@ def choose(task: str, options: Mapping[int, object], context: dict) -> int:
     return selection.index
 
 
-def planner_agent(
+def build_itinerary(
     preferences: UserPreferences,
     flight_options: list[FlightOption],
     hotel_options: list[HotelOption],
@@ -242,5 +242,24 @@ def planner_agent(
             "No separate return-flight cost has been deducted.",
             "Hotel cost is nightly rate times destination nights; taxes and fees may vary.",
             "Activity timing is tentative; opening hours and durations are not supplied.",
+        ],
+    }
+
+
+def planner_agent(state: PlannerState) -> dict:
+    itinerary = build_itinerary(
+        preferences=state["user_preferences"],
+        flight_options=state["flights"],
+        hotel_options=state["hotels"],
+        activity_options=state.get("activities", []),
+    )
+
+    response = json.dumps(itinerary, indent=2, default=str)
+
+    return {
+        "final_response": response,
+        "status": "itinerary_ready",
+        "messages": state["messages"] + [
+            {"role": "assistant", "content": response}
         ],
     }
