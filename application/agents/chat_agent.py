@@ -4,10 +4,10 @@ from langchain_core.prompts import PromptTemplate
 from langchain_core.output_parsers import StrOutputParser
 from langchain_openai import ChatOpenAI
 from langchain_core.prompts import ChatPromptTemplate
-from langchain_core.messages import HumanMessage, AIMessage
+from langchain_core.messages import BaseMessage, HumanMessage, AIMessage, convert_to_messages
 from langchain_ollama import ChatOllama
 
-from state import UserPreferences, PlannerState
+from state import Message, UserPreferences, PlannerState
 
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 
@@ -66,7 +66,6 @@ extraction_chain = extraction_prompt | chat.with_structured_output(
     method="json_schema",
     include_raw=True,
 )
-history = []
 
 
 global trip_request
@@ -81,88 +80,23 @@ REQUIRED_FIELDS = (
 
 
 def chat_agent(state: PlannerState) -> dict:
-    messages = state.get("messages", [])
-
-    if not messages or messages[-1]["role"] != "user":
-        raise ValueError("chat_agent expects the latest message to be from the user")
-
-    user_text = messages[-1]["content"].strip()
-    status = state.get("status")
-
-    # The previous turn asked the user to confirm the extracted preferences.
-    if status == "awaiting_preferences_confirmation":
-        if user_text.lower() in {"yes", "y"}:
-            reply = "Trip details confirmed. I'll start planning."
-            return {
-                "messages": messages + [
-                    {"role": "assistant", "content": reply}
-                ],
-                "status": "preferences_collected",
-            }
-
-        if user_text.lower() in {"no", "n"}:
-            reply = "What would you like to change?"
-            return {
-                "messages": messages + [
-                    {"role": "assistant", "content": reply}
-                ],
-                "status": "collecting_preferences",
-            }
-        # Otherwise, treat this message as a correction and extract again.
-
-    # Extract from user messages so assistant suggestions cannot become facts.
-    transcript = "\n".join(
-        message["content"]
-        for message in messages
-        if message["role"] == "user"
-    )
-
-    extracted = extraction_chain.invoke({"transcript": transcript})
-    preferences = extracted["parsed"]
+    messages = list(state.get("messages", []))
+    preferences = collect_trip_preferences(messages=messages)
 
     if preferences is None:
-        reply = "I had trouble reading those details. Could you clarify?"
         return {
-            "messages": messages + [
-                {"role": "assistant", "content": reply}
-            ],
-            "status": "collecting_preferences",
+            "messages": messages,
+            "status": "cancelled",
         }
 
-    missing = [
-        field for field in REQUIRED_FIELDS
-        if preferences.get(field) in (None, "")
-    ]
-
-    if not missing:
-        reply = (
-            f"Please confirm: travel from {preferences['origin_city']} "
-            f"to {preferences['destination_city']} from "
-            f"{preferences['start_date']} to {preferences['end_date']}, "
-            f"for {preferences['travelers']} traveler(s), with a total "
-            f"budget of {preferences['budget_total']}. Is that correct?"
-        )
-        new_status = "awaiting_preferences_confirmation"
-    else:
-        history = [
-            HumanMessage(content=message["content"])
-            if message["role"] == "user"
-            else AIMessage(content=message["content"])
-            for message in messages[:-1]
-            if message["role"] in {"user", "assistant"}
-        ]
-        reply = chain.invoke({
-            "history": history,
-            "input": user_text,
-        })
-        new_status = "collecting_preferences"
-
+    messages.append({
+        "role": "assistant",
+        "content": "Trip details confirmed. I'll start planning.",
+    })
     return {
-        "messages": messages + [
-            {"role": "assistant", "content": reply}
-        ],
+        "messages": messages,
         "user_preferences": preferences,
-        "status": new_status,
+        "status": "preferences_collected",
     }
 
 def format_trip_date(value: str) -> str:
@@ -177,7 +111,13 @@ def format_trip_date(value: str) -> str:
     raise ValueError(f"Invalid or unsupported date: {value!r}. Please use YYYY-MM-DD.")
 
 
-def collect_trip_preferences():
+def messages_to_history(messages: list[Message]) -> list[BaseMessage]:
+    """Adapt graph messages to the collector's LangChain conversation history."""
+    return convert_to_messages(messages)
+
+
+def collect_trip_preferences(messages: list[Message] | None = None):
+    history = messages_to_history(messages if messages is not None else [])
     while True:
         user_message = input("You: ")
 
