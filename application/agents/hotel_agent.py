@@ -164,8 +164,8 @@ agent = create_agent(
     #debug=True
     )
 
-def hotel_agent(trip_request: dict):
-    preferences: UserPreferences = trip_request
+def hotel_agent(state: PlannerState) -> dict:
+    preferences = state["user_preferences"]
     #params = convert_preferences_to_flight_params(preferences)
     print("Input user preferences to the hotel agent:", preferences)
 
@@ -181,7 +181,7 @@ def hotel_agent(trip_request: dict):
         }],
     })
 
-    return result["hotel_options"]
+    return {"hotels": result["hotel_options"]}
 
 
 
