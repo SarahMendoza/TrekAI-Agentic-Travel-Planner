@@ -1,9 +1,10 @@
+import math
 import re
 from typing import NotRequired
 
 from langchain.tools import tool
 from langchain_ollama import ChatOllama
-from state import FlightOption, PlannerState, ReturnFlightOption
+from application.state import FlightOption, PlannerState, ReturnFlightOption, RoundTripFlightOption
 from langchain_core.prompts import ChatPromptTemplate
 import os
 from dotenv import load_dotenv
@@ -17,21 +18,19 @@ from urllib.request import Request, urlopen
 
 from langchain.agents import AgentState, create_agent
 from langchain.tools import ToolRuntime, tool
-from langchain_core.messages import ToolMessage
+from langchain_core.messages import HumanMessage, ToolMessage
 from langchain_openai import ChatOpenAI
 from langgraph.types import Command
 from pydantic import BaseModel, Field
 
-from state import UserPreferences, PlannerState
+from application.state import UserPreferences, PlannerState
 load_dotenv()  
 
 flight_api_key = os.getenv("SERPAPI_API_KEY")
 
 class FlightState(AgentState):
     user_preferences: UserPreferences
-    flights: list[FlightOption]
-    return_flights: list[ReturnFlightOption]
-    selected_outbound_index: NotRequired[int]
+    round_trip_flights: list[RoundTripFlightOption]
 
 class FlightParams(BaseModel):
     destination: str
@@ -99,6 +98,8 @@ def convert_preferences_to_flight_params(
             "destination_city": user_preferences["destination_city"],
         })
     })
+    airportCode = airports.model_dump()
+    print("Airport Codes:", airportCode)
     print("Start date:", start_date)
     print("End date:", end_date)
 
@@ -109,113 +110,55 @@ def convert_preferences_to_flight_params(
         end_date=end_date,
         num_travelers=user_preferences["travelers"],
     )
+def leg_details(option: dict) -> dict | None:
+    segments = option.get("flights") or []
+    if not segments:
+        return None
+
+    first = segments[0].get("departure_airport") or {}
+    last = segments[-1].get("arrival_airport") or {}
+
+    if not first.get("time") or not last.get("time"):
+        return None
+
+    airlines = list(dict.fromkeys(
+        segment.get("airline", "Unknown") for segment in segments
+    ))
+
+    return {
+        "airline": ", ".join(airlines),
+        "departure_airport": first.get("id", ""),
+        "arrival_airport": last.get("id", ""),
+        "stops": len(option.get("layovers") or []),
+        "summary": f"Departs {first['time']}; arrives {last['time']}.",
+    }
+
+
+def valid_price(value: object) -> bool:
+    return (
+        not isinstance(value, bool)
+        and isinstance(value, (int, float))
+        and math.isfinite(value)
+        and value >= 0
+    )
+
+
 @tool
-def search_flights(
+def search_round_trip_flights(
     departure_city: str,
     destination: str,
     start_date: str,
+    end_date: str,
     num_travelers: int,
-    runtime: ToolRuntime,
-    end_date: str
+    runtime: ToolRuntime[None, FlightState],
 ) -> Command:
-    """Search available flights using IATA airport codes and ISO dates."""
+    """Search outbound flights and compatible returns for each outbound."""
     start_date = format_date(start_date)
     end_date = format_date(end_date)
 
-    if end_date < start_date:
-        raise ValueError("Return date cannot precede departure date.")
-
-    arrival_city = destination
     client = serpapi.Client(api_key=flight_api_key)
-    results = client.search({
-    "engine": "google_flights",
-    "departure_id": departure_city,
-    "arrival_id": arrival_city,
-    "currency": "USD",
-    "type": "1",
-    "outbound_date": start_date,
-    "return_date": end_date,
-    "adults": num_travelers,
-    })
 
-    # for result in results.get("best_flights", []):
-    #     print("departure_tokeN:", result.get("departure_token"))
-
-    if results.get("error"):
-        raise ValueError(results["error"])
-
-    raw_options = (
-        results.get("best_flights", [])
-        + results.get("other_flights", [])
-    )
-
-    flight_options: list[FlightOption] = []
-
-    for option in raw_options:
-        segments = option.get("flights", [])
-        price = option.get("price")
-
-        if not segments or price is None:
-            continue
-
-        first_segment = segments[0]
-        last_segment = segments[-1]
-
-        airlines = list(dict.fromkeys(
-            segment["airline"] for segment in segments
-        ))
-
-        flight: FlightOption = {
-            "airline": ", ".join(airlines),
-            "price": float(price),
-            "departure_airport": first_segment["departure_airport"]["id"],
-            "arrival_airport": last_segment["arrival_airport"]["id"],
-            "stops": len(option.get("layovers", [])),
-            "summary": (
-                f"Departs {first_segment['departure_airport']['time']}; "
-                f"arrives {last_segment['arrival_airport']['time']}."
-            ),
-            "booking_hint": results.get("search_metadata", {}).get(
-                "google_flights_url", ""
-            ),
-        }
-        if option.get("departure_token"):
-            flight["departure_token"] = option["departure_token"]
-
-        flight_options.append(flight)
-
-    return Command(
-        update={
-            "flights": flight_options,
-            "return_flights": [],
-            "selected_outbound_index": 0,
-            "messages": [
-                ToolMessage(
-                    content=json.dumps(flight_options),
-                    tool_call_id=runtime.tool_call_id,
-                )
-            ],
-        }
-    )
-
-@tool
-def search_return_flights(
-    departure_city: str,
-    destination: str,
-    start_date: str,
-    num_travelers: int,
-    end_date: str,
-    outbound_index: int,
-    runtime: ToolRuntime
-) -> Command:
-    """Find return choices for an outbound option stored in state."""
-    outbound = runtime.state["flights"][outbound_index]
-    departure_token = outbound.get("departure_token")
-    if not departure_token:
-        raise ValueError("Selected outbound flight has no departure token.")
-
-    client = serpapi.Client(api_key=flight_api_key)
-    results = client.search({
+    search_params = {
         "engine": "google_flights",
         "departure_id": departure_city,
         "arrival_id": destination,
@@ -224,72 +167,83 @@ def search_return_flights(
         "outbound_date": start_date,
         "return_date": end_date,
         "adults": num_travelers,
-        "departure_token": departure_token,
-        })
-    if results.get("error"):
-            raise ValueError(results["error"])
-    
-    raw_options = (
-            results.get("best_flights", [])
-            + results.get("other_flights", [])
-    )
-    
-    return_flight_options: list[ReturnFlightOption] = []
-    
-    for option in raw_options:
-            segments = option.get("flights", [])
-            price = option.get("price")
-    
-            if not segments or price is None:
-                continue
-    
-            first_segment = segments[0]
-            last_segment = segments[-1]
-    
-            airlines = list(dict.fromkeys(
-                segment["airline"] for segment in segments
-            ))
-    
-            flight: ReturnFlightOption = {
-                "airline": ", ".join(airlines),
-                "price": float(price),
-                "departure_airport": first_segment["departure_airport"]["id"],
-                "arrival_airport": last_segment["arrival_airport"]["id"],
-                "stops": len(option.get("layovers", [])),
-                "summary": (
-                    f"Departs {first_segment['departure_airport']['time']}; "
-                    f"arrives {last_segment['arrival_airport']['time']}."
-                ),
-                "booking_hint": results.get("search_metadata", {}).get(
-                    "google_flights_url", ""
-                ),
+    }
 
-            }
-            return_flight_options.append(flight)
-    return Command(
-            update={
-                "return_flights": return_flight_options,
-                "selected_outbound_index": 0,
-                "messages": [
-                    ToolMessage(
-                        content=json.dumps(return_flight_options),
-                        tool_call_id=runtime.tool_call_id,
-                    )
-                ],
-            }
+    outbound_results = client.search(search_params)
+    if outbound_results.get("error"):
+        raise ValueError(outbound_results["error"])
+
+    outbound_options = (
+        outbound_results.get("best_flights", [])
+        + outbound_results.get("other_flights", [])
+    )
+
+    pairs: list[RoundTripFlightOption] = []
+
+    # Limit API requests while testing: 1 outbound search + up to 3 return searches.
+    for raw_outbound in outbound_options[:3]:
+        token = raw_outbound.get("departure_token")
+        outbound_details = leg_details(raw_outbound)
+        outbound_price = raw_outbound.get("price")
+
+        if not token or not outbound_details or not valid_price(outbound_price):
+            continue
+
+        return_results = client.search({
+            **search_params,
+            "departure_token": token,
+        })
+        if return_results.get("error"):
+            continue
+
+        return_options = (
+            return_results.get("best_flights", [])
+            + return_results.get("other_flights", [])
         )
 
+        for raw_return in return_options[:2]:
+            return_details = leg_details(raw_return)
+            pair_price = raw_return.get("price")
+
+            if not return_details or not valid_price(pair_price):
+                continue
+
+            outbound: FlightOption = {
+                **outbound_details,
+                "price": float(outbound_price),  # Initial displayed price
+                "booking_hint": "",
+                "departure_token": token,
+            }
+
+            return_flight: ReturnFlightOption = return_details
+
+            pairs.append({
+                "outbound": outbound,
+                "return_flight": return_flight,
+                "price_total": float(pair_price),
+            })
+
+    return Command(update={
+        "round_trip_flights": pairs,
+        "messages": [
+            ToolMessage(
+                content=json.dumps(pairs),
+                tool_call_id=runtime.tool_call_id,
+            )
+        ],
+    })
 
 
-tools = [search_flights, search_return_flights]
+tools = [search_round_trip_flights]
 search_prompt = """
-You search for flights using the search flights tool. You must use the tools to find flight options.
+You search for flights using the search_round_trip_flights tool. You must use the tools to find flight options. 
 
 When flight search parameters are provided:
-1. Call search_flights before answering.
+1. Call search_round_trip_flights before answering.
 2. Pass the supplied airport codes, dates, and traveler count unchanged.
 3. Wait for the tool result before comparing flights.
 4. If the tool returns no options, report that.
+
 
 Do not invent flights, prices, or availability.
 Do not book anything.
@@ -308,11 +262,9 @@ def flight_agent(state: PlannerState) -> dict:
 
     task = state.get("flight_task", {})
     instructions = task.get("instructions", "Research flight options.")
-
     result = search_flight_agent.invoke({
         "user_preferences": preferences,
-        "flights": [],
-        "return_flights": [],
+        "round_trip_flights": [],
         "messages": [{
             "role": "user",
             "content": (
@@ -322,8 +274,9 @@ def flight_agent(state: PlannerState) -> dict:
             ),
         }],
     })
+    print("Flight agent result:", result)
+    return {"round_trip_flights": result.get("round_trip_flights", []),}
 
-    return {"flights": result.get("flights", [])}
 
 
 

@@ -7,7 +7,7 @@ from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.messages import BaseMessage, HumanMessage, AIMessage, convert_to_messages
 from langchain_ollama import ChatOllama
 
-from state import Message, UserPreferences, PlannerState
+from application.state import Message, UserPreferences, PlannerState
 
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 
@@ -80,24 +80,7 @@ REQUIRED_FIELDS = (
 
 
 def chat_agent(state: PlannerState) -> dict:
-    messages = list(state.get("messages", []))
-    preferences = collect_trip_preferences(messages=messages)
-
-    if preferences is None:
-        return {
-            "messages": messages,
-            "status": "cancelled",
-        }
-
-    messages.append({
-        "role": "assistant",
-        "content": "Trip details confirmed. I'll start planning.",
-    })
-    return {
-        "messages": messages,
-        "user_preferences": preferences,
-        "status": "preferences_collected",
-    }
+    return collect_trip_preferences(state)
 
 def format_trip_date(value: str) -> str:
     if not isinstance(value, str):
@@ -116,84 +99,71 @@ def messages_to_history(messages: list[Message]) -> list[BaseMessage]:
     return convert_to_messages(messages)
 
 
-def collect_trip_preferences(messages: list[Message] | None = None):
-    history = messages_to_history(messages if messages is not None else [])
-    while True:
-        user_message = input("You: ")
+def collect_trip_preferences(state: PlannerState) -> dict:
+    messages = list(state.get("messages", []))
 
-        if user_message.lower().strip() in {"quit", "exit"}:
-            break
+    if not messages or messages[-1]["role"] != "user":
+        raise ValueError("Expected the latest message to be from the user.")
 
-        result = chain.invoke({
-            "history": history,
-            "input": user_message,
-        })
+    user_message = messages[-1]["content"].strip()
+    preferences = state.get("user_preferences", {})
 
-        print(f"TrekAI: {result}")
+    if state.get("status") == "awaiting_preferences_confirmation":
+        if user_message.lower() in {"yes", "y"}:
+            reply = "Trip details confirmed. I'll start planning."
+            return {
+                "messages": messages + [{"role": "assistant", "content": reply}],
+                "user_preferences": preferences,
+                "status": "preferences_collected",
+            }
 
-        history.extend([
-            HumanMessage(content=user_message),
-            AIMessage(content=result),
-        ])
+        if user_message.lower() in {"no", "n"}:
+            reply = "What would you like to change?"
+            return {
+                "messages": messages + [{"role": "assistant", "content": reply}],
+                "status": "collecting_preferences",
+            }
 
-        transcript = "\n".join(
-            f"{message.type}: {message.content}"
-            for message in history
+    transcript = "\n".join(
+        f"{message['role']}: {message['content']}"
+        for message in messages
+    )
+    extracted = extraction_chain.invoke({"transcript": transcript})
+
+    if extracted["parsed"] is None:
+        reply = "I couldn't read those details. Could you rephrase them?"
+        return {
+            "messages": messages + [{"role": "assistant", "content": reply}],
+            "status": "collecting_preferences",
+        }
+
+    preferences = extracted["parsed"]
+    missing = [
+        field for field in REQUIRED_FIELDS
+        if preferences.get(field) in (None, "")
+    ]
+
+    if not missing:
+        reply = (
+            "Please confirm these trip details:\n\n"
+            f"```json\n{json.dumps(preferences, indent=2)}\n```\n"
+            "Reply yes to start planning, or tell me what to change."
         )
+        return {
+            "messages": messages + [{"role": "assistant", "content": reply}],
+            "user_preferences": preferences,
+            "status": "awaiting_preferences_confirmation",
+        }
 
-        extracted = extraction_chain.invoke({"transcript": transcript})
-
-
-        if extracted["parsed"] is None:
-            print("Parsing error:", extracted["parsing_error"])
-            continue
-
-        preferences = extracted["parsed"]
-
-        try:
-            for field in ("start_date", "end_date"):
-                if preferences.get(field) not in (None, ""):
-                    preferences[field] = format_trip_date(preferences[field])
-        except ValueError as error:
-            print(f"Date error ({field}): {error}")
-            continue
-
-        required_fields = [
-            "origin_city",
-            "destination_city",
-            "start_date",
-            "end_date",
-            "travelers",
-            "budget_total",
-            "activity_types",
-            "hotel_preferences",
-            "flight_preferences",
-        ]
-
-        missing_fields = [
-            field
-            for field in required_fields
-            if preferences.get(field) is None
-            or preferences.get(field) == ""
-        ]
-        status = "collecting" if missing_fields else "awaiting_confirmation"
-
-        if status == "awaiting_confirmation":
-            print("Trip details collected. Please confirm the following:")
-            print(json.dumps(preferences, indent=2))            
-            confirmation = input("Confirm? (yes/no): ").strip()
-
-            if confirmation.lower() not in {"yes", "y"}:
-                print("Trip details not confirmed. Please provide corrections.")
-                continue
-            
-            status = "ready"
-            print("Trip confirmed and ready for planning.")
-            return preferences
-
-        print("Missing fields:", missing_fields)
-        print("Status:", status)
-
+    reply = chain.invoke({
+        "history": messages_to_history(messages[:-1]),
+        "input": user_message,
+    })
+    return {
+        "messages": messages + [{"role": "assistant", "content": reply}],
+        "user_preferences": preferences,
+        "status": "collecting_preferences",
+    }
 
 def show_itinerary(itinerary):
     print("\n--- Travel Itinerary ---")

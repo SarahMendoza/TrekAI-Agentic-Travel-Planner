@@ -50,12 +50,16 @@ class FlightOption(TypedDict):
 
 class ReturnFlightOption(TypedDict):
 	airline: str
-	price: float
 	departure_airport: str
 	arrival_airport: str
 	stops: int
 	summary: str
 	booking_hint: str
+
+class RoundTripFlightOption(TypedDict):
+	outbound: FlightOption
+	return_flight: ReturnFlightOption
+	total_price: float
 
 class HotelOption(TypedDict):
 	id: str
@@ -97,6 +101,7 @@ class PlannerState(TypedDict):
 	pending_research: list[SearchTarget]
 	flights: list[FlightOption]
 	return_flights: list[ReturnFlightOption]
+	round_trip_flights: list[RoundTripFlightOption]
 	hotels: list[HotelOption]
 	activities: list[ActivityOption]
 	itinerary_markdown: str
