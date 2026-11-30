@@ -263,12 +263,36 @@ def build_itinerary(
 
 
 def planner_agent(state: PlannerState) -> dict:
-    itinerary = build_itinerary(
-        preferences=state["user_preferences"],
-        flight_options=state.get("round_trip_flights", []),
-        hotel_options=state.get("hotels", []),
-        activity_options=state.get("activities", []),
-    )
+    options = {
+        "flight_options": state.get("round_trip_flights", []),
+        "hotel_options": state.get("hotels", []),
+        "activity_options": state.get("activities", []),
+    }
+    # On a revision, keep approved choices and steer away from rejected ones.
+    kept_activities = None
+    if state.get("final_response"):
+        approvals = state.get("approvals", {})
+        previous = json.loads(state["final_response"])
+        for key, approval, chosen in (("flight_options", "flights_approved", previous.get("flight")),
+                                      ("hotel_options", "hotels_approved", previous.get("hotel"))):
+            if chosen and approvals.get(approval):
+                options[key] = [chosen]
+            elif chosen:
+                options[key] = [o for o in options[key] if o != chosen] or options[key]
+        if approvals.get("activities_approved"):
+            kept_activities = {d["date"]: d["activities"] for d in previous["days"]}
+            options["activity_options"] = []
+
+    itinerary = build_itinerary(preferences=state["user_preferences"], **options)
+
+    if kept_activities is not None:
+        # Restore the approved schedule as-is and re-balance the budget around it.
+        for day in itinerary["days"]:
+            day["activities"] = kept_activities.get(day["date"], [])
+        spent = round(sum(a["group_cost"] for acts in kept_activities.values() for a in acts), 2)
+        budget = itinerary["budget"]
+        budget["remaining_for_incidentals"] = round(budget["remaining_for_incidentals"] - spent, 2)
+        budget["activities"] = spent
 
     response = json.dumps(itinerary, indent=2, default=str)
 
