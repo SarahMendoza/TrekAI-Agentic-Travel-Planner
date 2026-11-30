@@ -69,13 +69,19 @@ extraction_chain = extraction_prompt | chat.with_structured_output(
 
 review_chain = ChatPromptTemplate.from_messages([
     ("system",
-     "The traveler is replying to a proposed trip itinerary. Mark flights, hotels, and "
-     "activities approved if the traveler approves the whole itinerary or that part, or "
-     "only asks to change other parts. A bare rejection approves nothing."),
+     "The traveler is saying which parts of a proposed trip itinerary they approve. Mark "
+     "flights, hotels, and activities approved only if the traveler approves that part, "
+     "approves everything, or asks to change only other parts. Never mark a part approved "
+     "if the traveler criticizes it or asks for any change to it."),
     ("human", "{reply}"),
 ]) | chat.with_structured_output(ApprovalState, method="function_calling")
 
 FEEDBACK_FIELDS = ("flight_preferences", "hotel_preferences", "activity_types")
+APPROVAL_QUESTION = "Do you approve this itinerary? Please answer yes or no."
+CHANGES_QUESTION = (
+    "Which parts do you approve, and which should change: flights, hotel, or activities? "
+    "Please say what you'd like different."
+)
 
 
 global trip_request
@@ -92,11 +98,11 @@ REQUIRED_FIELDS = (
 def chat_agent(state: PlannerState) -> dict:
     status = state.get("status")
     if status == "itinerary_ready":
-        return respond(state, "Do you approve this itinerary, or would you like to change "
-                              "the flights, hotel, or activities?",
-                       status="awaiting_user_approval")
+        return respond(state, APPROVAL_QUESTION, status="awaiting_user_approval")
     if status == "awaiting_user_approval":
-        return review_itinerary(state)
+        return approval_gate(state)
+    if status == "needs_revision":
+        return review_itinerary(state, state["messages"][-1]["content"].strip())
     return collect_trip_preferences(state)
 
 
@@ -105,10 +111,25 @@ def respond(state: PlannerState, reply: str, **updates) -> dict:
     return {"messages": state["messages"] + [{"role": "assistant", "content": reply}], **updates}
 
 
-def review_itinerary(state: PlannerState) -> dict:
+def approval_gate(state: PlannerState) -> dict:
+    """Require a yes/no answer; details after it ("no, change the hotel") go straight to review."""
+    match = re.fullmatch(r"\s*(yes|y|no|n)\b[\s,.!:;-]*(.*)", state["messages"][-1]["content"],
+                         re.IGNORECASE | re.DOTALL)
+    if match is None:
+        return respond(state, APPROVAL_QUESTION, status="awaiting_user_approval")
+    answer, details = match[1].lower()[0], match[2].strip()
+    if details:
+        return review_itinerary(state, f"{match[1]}, {details}")
+    if answer == "y":
+        return respond(state, "Your itinerary is approved. Enjoy your trip!",
+                       approvals=dict.fromkeys(ApprovalState.__annotations__, True),
+                       status="complete")
+    return respond(state, CHANGES_QUESTION, status="needs_revision")
+
+
+def review_itinerary(state: PlannerState, reply: str) -> dict:
     """Record per-part approvals; fold requested changes into the preference lists."""
-    user_message = state["messages"][-1]["content"].strip()
-    decision = review_chain.invoke({"reply": user_message})
+    decision = review_chain.invoke({"reply": reply})
 
     # Approvals stick, so the router never re-runs an approved search.
     previous = state.get("approvals", {})
@@ -125,15 +146,13 @@ def review_itinerary(state: PlannerState) -> dict:
     old = state["user_preferences"]
     unchanged = all(extracted.get(key, old.get(key)) == old.get(key) for key in FEEDBACK_FIELDS)
     if unchanged and not any(decision.get(key) for key in ApprovalState.__annotations__):
-        return respond(state, "Which parts would you like to change: flights, hotel, or "
-                              "activities? And what should be different?",
-                       approvals=approvals, status="awaiting_user_approval")
+        return respond(state, CHANGES_QUESTION, approvals=approvals, status="needs_revision")
 
     return respond(
         state, "Got it. I'll rework the parts you haven't approved.",
         user_preferences={**old, **{key: extracted.get(key, old.get(key, [])) for key in FEEDBACK_FIELDS}},
         approvals=approvals,
-        user_feedback=user_message,
+        user_feedback=reply,
         status="feedback_collected",
     )
 

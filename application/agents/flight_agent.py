@@ -181,7 +181,7 @@ def search_round_trip_flights(
     pairs: list[RoundTripFlightOption] = []
 
     # Limit API requests while testing: 1 outbound search + up to 3 return searches.
-    for raw_outbound in outbound_options[:15]:
+    for raw_outbound in outbound_options[:10]:
         token = raw_outbound.get("departure_token")
         outbound_details = leg_details(raw_outbound)
         outbound_price = raw_outbound.get("price")
