@@ -7,7 +7,7 @@ from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.messages import BaseMessage, HumanMessage, AIMessage, convert_to_messages
 from langchain_ollama import ChatOllama
 
-from application.state import Message, UserPreferences, PlannerState
+from application.state import ApprovalState, Message, UserPreferences, PlannerState
 
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 
@@ -67,6 +67,16 @@ extraction_chain = extraction_prompt | chat.with_structured_output(
     include_raw=True,
 )
 
+review_chain = ChatPromptTemplate.from_messages([
+    ("system",
+     "The traveler is replying to a proposed trip itinerary. Mark flights, hotels, and "
+     "activities approved if the traveler approves the whole itinerary or that part, or "
+     "only asks to change other parts. A bare rejection approves nothing."),
+    ("human", "{reply}"),
+]) | chat.with_structured_output(ApprovalState, method="function_calling")
+
+FEEDBACK_FIELDS = ("flight_preferences", "hotel_preferences", "activity_types")
+
 
 global trip_request
 REQUIRED_FIELDS = (
@@ -80,7 +90,51 @@ REQUIRED_FIELDS = (
 
 
 def chat_agent(state: PlannerState) -> dict:
+    status = state.get("status")
+    if status == "itinerary_ready":
+        return respond(state, "Do you approve this itinerary, or would you like to change "
+                              "the flights, hotel, or activities?",
+                       status="awaiting_user_approval")
+    if status == "awaiting_user_approval":
+        return review_itinerary(state)
     return collect_trip_preferences(state)
+
+
+def respond(state: PlannerState, reply: str, **updates) -> dict:
+    """Append an assistant reply and apply state updates."""
+    return {"messages": state["messages"] + [{"role": "assistant", "content": reply}], **updates}
+
+
+def review_itinerary(state: PlannerState) -> dict:
+    """Record per-part approvals; fold requested changes into the preference lists."""
+    user_message = state["messages"][-1]["content"].strip()
+    decision = review_chain.invoke({"reply": user_message})
+
+    # Approvals stick, so the router never re-runs an approved search.
+    previous = state.get("approvals", {})
+    approvals = {
+        key: bool(previous.get(key) or decision.get(key))
+        for key in ApprovalState.__annotations__
+    }
+    if all(approvals.values()):
+        return respond(state, "Your itinerary is approved. Enjoy your trip!",
+                       approvals=approvals, status="complete")
+
+    transcript = "\n".join(f"{m['role']}: {m['content']}" for m in state["messages"])
+    extracted = extraction_chain.invoke({"transcript": transcript})["parsed"] or {}
+    old = state["user_preferences"]
+    if all(extracted.get(key, old.get(key)) == old.get(key) for key in FEEDBACK_FIELDS):
+        return respond(state, "Which parts would you like to change: flights, hotel, or "
+                              "activities? And what should be different?",
+                       approvals=approvals, status="awaiting_user_approval")
+
+    return respond(
+        state, "Got it. I'll rework the parts you haven't approved.",
+        user_preferences={**old, **{key: extracted.get(key, old.get(key, [])) for key in FEEDBACK_FIELDS}},
+        approvals=approvals,
+        user_feedback=user_message,
+        status="feedback_collected",
+    )
 
 def format_trip_date(value: str) -> str:
     if not isinstance(value, str):

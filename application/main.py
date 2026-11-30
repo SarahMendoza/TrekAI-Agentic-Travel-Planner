@@ -28,6 +28,9 @@ def after_chat_condition(state: PlannerState) -> str:
     print("Current status is: ", state.get("status"))
     if state.get("status") == "preferences_collected":
         return "routing_agent"
+    if state.get("status") == "feedback_collected":
+        return "routing_agent"
+    
     return END
 
 
@@ -62,7 +65,7 @@ builder.add_conditional_edges(
 builder.add_edge("flight_agent", "planner_agent")
 builder.add_edge("hotel_agent", "planner_agent")
 builder.add_edge("activities_agent", "planner_agent")
-builder.add_edge("planner_agent", END)
+builder.add_edge("planner_agent", "chat_agent")
 
 graph = builder.compile()
 

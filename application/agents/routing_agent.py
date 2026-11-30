@@ -1,10 +1,3 @@
-
-
-from application.agents.hotel_agent import hotel_agent
-
-from application.state import ApprovalState, PlannerState
-
-
 from application.state import PlannerState, SearchTarget
 
 ALL_TARGETS: tuple[SearchTarget, ...] = (
@@ -25,6 +18,7 @@ TASK_KEY = {
 
 
 def routing_agent(state: PlannerState) -> dict:
+    """Send only unapproved categories (back) to research."""
     approvals = state.get("approvals", {})
     feedback = state.get("user_feedback", "")
 
@@ -50,11 +44,6 @@ def routing_agent(state: PlannerState) -> dict:
         }
 
     return updates
-
-
-
-
-   
 
 
 
