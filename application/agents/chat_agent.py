@@ -125,7 +125,8 @@ def review_itinerary(state: PlannerState) -> dict:
     transcript = "\n".join(f"{m['role']}: {m['content']}" for m in state["messages"])
     extracted = extraction_chain.invoke({"transcript": transcript})["parsed"] or {}
     old = state["user_preferences"]
-    if all(extracted.get(key, old.get(key)) == old.get(key) for key in FEEDBACK_FIELDS):
+    unchanged = all(extracted.get(key, old.get(key)) == old.get(key) for key in FEEDBACK_FIELDS)
+    if unchanged and not any(decision.get(key) for key in ApprovalState.__annotations__):
         return respond(state, "Which parts would you like to change: flights, hotel, or "
                               "activities? And what should be different?",
                        approvals=approvals, status="awaiting_user_approval")
