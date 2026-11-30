@@ -100,8 +100,9 @@ def render_itinerary(itinerary: dict) -> None:
             st.markdown("\n".join(f"- {item}" for item in items) or "_Free day_")
 
 
-st.set_page_config(page_title="TrekAI", page_icon="✈️")
-st.title("✈️ TrekAI")
+st.set_page_config(page_title="TrekAI", page_icon="C:\\Users\\zions\\OneDrive\\Desktop\\TrekAI\\TrekAI-Agentic-Travel-Planner\\avatars\\assistant.png")
+st.title("TrekAI")
+st.image("C:\\Users\\zions\\OneDrive\\Desktop\\TrekAI\\TrekAI-Agentic-Travel-Planner\\avatars\\assistant.png", width=40)
 st.caption("Plan a trip through conversation.")
 
 if "planner_state" not in st.session_state:
@@ -111,6 +112,7 @@ if st.button("Start a new trip"):
     st.session_state.planner_state = new_trip_state()
 
 state = st.session_state.planner_state
+AVATARS = {"user": "C:\\Users\\zions\\OneDrive\\Desktop\\TrekAI\\TrekAI-Agentic-Travel-Planner\\avatars\\user.png", "assistant": "C:\\Users\\zions\\OneDrive\\Desktop\\TrekAI\\TrekAI-Agentic-Travel-Planner\\avatars\\assistant.png"}
 
 # Display the conversation once.
 for message in state.get("messages", []):
@@ -121,7 +123,7 @@ for message in state.get("messages", []):
     if message["role"] == "assistant" and is_itinerary(message["content"]):
         continue
 
-    with st.chat_message(message["role"]):
+    with st.chat_message(message["role"], avatar=AVATARS.get(message["role"])):
         st.markdown(message["content"])
 
 st.caption(f"Status: {state.get('status', 'unknown').replace('_', ' ')}")
