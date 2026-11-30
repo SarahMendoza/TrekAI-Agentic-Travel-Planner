@@ -23,6 +23,7 @@ from application.state import ALL_TARGETS, PlannerState
 
 # chat_agent = collect_trip_preferences()
 
+
 def after_chat_condition(state: PlannerState) -> str:
     print("Inside After_Chat_Condition Graph Function")
     print("Current status is: ", state.get("status"))
