@@ -61,6 +61,9 @@ def render_itinerary(itinerary: dict) -> None:
             f"{money(hotel['price_nightly'])}/night × {itinerary['hotel_nights']} nights = "
             f"{money(budget['hotel'])}"
         )
+        if hotel.get("description"):
+            with st.expander("Hotel description", expanded=True):
+                st.markdown(hotel["description"].replace("$", "\\$"))
 
     st.markdown("#### Budget")
     cols = st.columns(4)
