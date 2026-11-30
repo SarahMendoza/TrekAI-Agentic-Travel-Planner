@@ -17,6 +17,13 @@ def new_trip_state() -> PlannerState:
     }
 
 
+def is_itinerary(content: str) -> bool:
+    try:
+        return "days" in json.loads(content)
+    except (json.JSONDecodeError, TypeError):
+        return False
+
+
 st.set_page_config(page_title="TrekAI", page_icon="C:\\Users\\zions\\OneDrive\\Desktop\\TrekAI\\TrekAI-Agentic-Travel-Planner\\avatars\\assistant.png")
 st.title("TrekAI")
 st.image("C:\\Users\\zions\\OneDrive\\Desktop\\TrekAI\\TrekAI-Agentic-Travel-Planner\\avatars\\assistant.png", width=40)
@@ -36,11 +43,8 @@ for message in state.get("messages", []):
     if message["role"] not in {"user", "assistant"}:
         continue
 
-    # Show the planner's JSON in the itinerary section below.
-    if (
-        message["role"] == "assistant"
-        and message["content"] == state.get("final_response")
-    ):
+    # Show only the latest itinerary, in the section below.
+    if message["role"] == "assistant" and is_itinerary(message["content"]):
         continue
 
     with st.chat_message(message["role"], avatar=AVATARS.get(message["role"])):

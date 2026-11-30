@@ -220,7 +220,7 @@ def search_round_trip_flights(
             pairs.append({
                 "outbound": outbound,
                 "return_flight": return_flight,
-                "price_total": float(pair_price),
+                "total_price": float(pair_price),
             })
 
     return Command(update={
